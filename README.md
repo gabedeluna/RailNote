@@ -30,8 +30,8 @@ The skill in this repo (`skill/SKILL.md`) teaches Claude Code that pattern. Inst
 
 1. Clone this repo:
    ```bash
-   git clone https://github.com/gabedeluna/railnote.git
-   cd railnote
+   git clone https://github.com/gabedeluna/RailNote.git
+   cd RailNote
    ```
 
 2. Start the server:
