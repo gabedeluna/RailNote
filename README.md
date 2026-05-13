@@ -1,4 +1,4 @@
-# railnote
+# RailNote
 
 Inline notes for any HTML artifact. Built for AI agents and humans.
 
