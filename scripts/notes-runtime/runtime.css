@@ -1,0 +1,459 @@
+/* ============================================================================
+ * railnote — inline-notes runtime stylesheet
+ * Served at http://127.0.0.1:5599/runtime.css
+ *
+ * The host artifact owns its own aesthetic (fonts, colors, layout). This file
+ * styles ONLY the notes overlay: rail, cards, drawer, toolbar, highlights.
+ *
+ * Every visual property is parameterized via --notes-* CSS custom properties.
+ * Override from your artifact's :root to harmonize with its palette:
+ *
+ *   :root {
+ *     --notes-accent: #ff6b6b;        // match a warm artifact
+ *     --notes-font-mono: "JetBrains Mono", monospace;
+ *   }
+ *
+ * The defaults below assume a warm-dark host page. For light hosts, override.
+ * ============================================================================ */
+
+:root {
+  /* ── Palette ─────────────────────────────────────────────────────────── */
+  --notes-accent:        #7ea8b8;     /* primary (cool cyan)           */
+  --notes-accent-soft:   #a8c4d0;
+  --notes-accent-rgb:    126, 168, 184;
+  --notes-sage:          #8ba88b;     /* addressed / done state         */
+  --notes-sage-active:   rgba(139, 200, 139, 0.42); /* claude-change highlight */
+  --notes-danger:        #c25a4a;
+  --notes-warn:          #e89556;     /* draft cards                    */
+  --notes-warn-rgb:      232, 149, 86;
+
+  /* ── Surfaces ────────────────────────────────────────────────────────── */
+  --notes-bg-surface:        #181612;   /* card backgrounds, drawer panel */
+  --notes-bg-card-expanded:  #1d1a16;   /* expanded card                  */
+  --notes-bg-button-ink:     #0e0d0b;   /* dark text on cyan save button  */
+  --notes-rule:              #2c2820;   /* hairline separators            */
+  --notes-textarea-bg:       rgba(255, 255, 255, 0.02);
+
+  /* ── Ink ─────────────────────────────────────────────────────────────── */
+  --notes-ink:        #ece6d6;
+  --notes-ink-mute:   #7e7869;
+
+  /* ── Type ────────────────────────────────────────────────────────────── */
+  --notes-font-mono:  "IBM Plex Mono", "Menlo", "Consolas", monospace;
+  --notes-font-sans:  "IBM Plex Sans", system-ui, sans-serif;
+
+  /* ── Geometry ────────────────────────────────────────────────────────── */
+  --notes-rail-width:   320px;
+  --notes-rail-offset:  360px;     /* rail-width + a comfortable gutter — use in your artifact's layout to make room */
+  --notes-rail-min-vw:  1200px;    /* rail hidden below this viewport width */
+}
+
+body { position: relative; }
+
+/* === SERVER-DOWN FALLBACK BANNER ========================================== */
+/* Host artifacts can include <div class="railnote-server-fallback"> with
+   inline styles that make it visible by default. When this stylesheet loads
+   (i.e., the railnote server is running), the rule below hides the banner.
+   When the server is down on cold-load, the stylesheet never loads, the rule
+   never applies, and the banner stays visible — so the reader sees a clear
+   "server isn't running" hint instead of plain HTML with no notes UI. */
+.railnote-server-fallback { display: none !important; }
+
+/* === TOP-RIGHT STATUS TOOLBAR ============================================= */
+
+.notes-toolbar {
+  position: fixed;
+  top: 24px;
+  right: 24px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--notes-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+}
+.notes-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4a443a;
+  transition: background 0.3s, box-shadow 0.3s;
+}
+.notes-status-dot[data-state="live"] {
+  background: var(--notes-accent);
+  box-shadow: 0 0 10px rgba(var(--notes-accent-rgb), 0.55);
+}
+.notes-connect-btn {
+  padding: 7px 14px;
+  background: rgba(var(--notes-accent-rgb), 0.08);
+  border: 1px solid rgba(var(--notes-accent-rgb), 0.32);
+  color: var(--notes-accent);
+  font-family: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  text-transform: uppercase;
+  border-radius: 2px;
+  transition: all 0.15s;
+}
+.notes-connect-btn:hover:not(:disabled) {
+  background: rgba(var(--notes-accent-rgb), 0.15);
+  border-color: rgba(var(--notes-accent-rgb), 0.5);
+}
+.notes-connect-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.notes-connect-btn.connected {
+  color: var(--notes-accent-soft);
+  border-color: rgba(var(--notes-accent-rgb), 0.42);
+}
+
+/* === ANNOTATABLE ELEMENTS ================================================= */
+/* The runtime adds .annotatable to every element a user can click to attach
+   a note. The host page doesn't need to do anything except provide content. */
+
+.annotatable {
+  cursor: pointer;
+  border-radius: 2px;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+.annotatable:hover {
+  background: rgba(var(--notes-accent-rgb), 0.05);
+  box-shadow: inset 3px 0 0 rgba(var(--notes-accent-rgb), 0.45);
+}
+.notes-anchor-highlight,
+.notes-anchor-highlight:hover {
+  background: rgba(var(--notes-accent-rgb), 0.11) !important;
+  box-shadow: inset 3px 0 0 var(--notes-accent) !important;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+
+/* === AGENT-CHANGE HIGHLIGHTS ============================================== */
+/* Inline content added by an AI agent in response to a note can be wrapped
+   in <span class="claude-change" data-source-note="<id>">. Invisible by
+   default; activates only when its source note's card is currently expanded.
+   (Class kept as `claude-change` for backward compatibility with existing
+   artifacts.) */
+
+.claude-change {
+  transition: background 0.25s ease, padding 0.25s ease;
+}
+.claude-change.active {
+  background: var(--notes-sage-active);
+  padding: 1px 4px;
+  border-radius: 2px;
+}
+
+/* === RIGHT-MARGIN RAIL ==================================================== */
+/* Degenerate 0-height container; cards float at absolute Y values set by JS
+   so each card aligns with its anchor element's vertical position. */
+
+.notes-rail {
+  position: absolute;
+  top: 0;
+  left: 0;           /* JS overrides on init / resize */
+  width: var(--notes-rail-width);
+  pointer-events: none;
+  z-index: 30;
+}
+
+.notes-card {
+  position: absolute;
+  width: 100%;
+  pointer-events: auto;
+  background: var(--notes-bg-surface);
+  border: 1px solid rgba(var(--notes-accent-rgb), 0.32);
+  border-left: 2px solid var(--notes-accent);
+  padding: 10px 12px 11px;
+  border-radius: 2px;
+  font-family: var(--notes-font-sans);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  transition:
+    top 0.2s cubic-bezier(0.2, 0.7, 0.2, 1),
+    box-shadow 0.15s,
+    border-color 0.15s,
+    background 0.15s;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.notes-card:hover {
+  border-color: rgba(var(--notes-accent-rgb), 0.6);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+}
+.notes-card.expanded {
+  cursor: default;
+  border-color: rgba(var(--notes-accent-rgb), 0.75);
+  background: var(--notes-bg-card-expanded);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
+}
+.notes-card.draft {
+  cursor: text;
+  border-color: rgba(var(--notes-warn-rgb), 0.55);
+  border-left-color: var(--notes-warn);
+  animation: notes-card-pop 0.16s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes notes-card-pop {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.notes-card-anchor-label {
+  font-family: var(--notes-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--notes-accent);
+  margin-bottom: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notes-card-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--notes-ink);
+  font-weight: 300;
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.notes-card.expanded .notes-card-body {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+.notes-card-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 7px;
+  gap: 8px;
+}
+.notes-card-time {
+  font-family: var(--notes-font-mono);
+  font-size: 9.5px;
+  color: var(--notes-ink-mute);
+  letter-spacing: 0.04em;
+}
+.notes-card-actions {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.notes-card-actions button {
+  background: transparent;
+  border: none;
+  color: var(--notes-ink-mute);
+  font-family: var(--notes-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 3px 6px;
+  border-radius: 2px;
+  transition: background 0.12s, color 0.12s;
+}
+.notes-card-actions button:hover { background: rgba(255, 255, 255, 0.04); }
+.notes-card-actions .done:hover   { color: var(--notes-sage); }
+.notes-card-actions .edit:hover   { color: var(--notes-accent); }
+.notes-card-actions .delete:hover { color: var(--notes-danger); }
+
+/* Addressed state */
+.notes-card.addressed {
+  opacity: 0.55;
+  border-left-color: var(--notes-sage);
+  background: var(--notes-bg-surface);
+}
+.notes-card.addressed:hover { opacity: 0.9; }
+.notes-card.addressed .notes-card-anchor-label { color: var(--notes-sage); }
+.notes-card.addressed .notes-card-anchor-label::before {
+  content: "✓ ";
+  font-weight: 700;
+}
+.notes-card.addressed .done { color: var(--notes-sage); }
+
+/* Inline edit / draft textarea inside a card */
+.notes-card textarea {
+  width: 100%;
+  background: var(--notes-textarea-bg);
+  border: 1px solid var(--notes-rule);
+  color: var(--notes-ink);
+  padding: 7px 9px;
+  font-family: var(--notes-font-sans);
+  font-size: 12.5px;
+  font-weight: 300;
+  line-height: 1.5;
+  resize: vertical;
+  min-height: 60px;
+  border-radius: 2px;
+  box-sizing: border-box;
+}
+.notes-card textarea:focus {
+  outline: none;
+  border-color: rgba(var(--notes-accent-rgb), 0.6);
+}
+.notes-card-draft-actions {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.notes-card-draft-actions button {
+  font-family: var(--notes-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 5px 11px;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.notes-card-draft-actions .cancel {
+  background: transparent;
+  border: 1px solid var(--notes-rule);
+  color: var(--notes-ink-mute);
+}
+.notes-card-draft-actions .cancel:hover { color: var(--notes-ink); }
+.notes-card-draft-actions .save {
+  background: var(--notes-accent);
+  border: 1px solid var(--notes-accent);
+  color: var(--notes-bg-button-ink);
+  font-weight: 600;
+}
+.notes-card-draft-actions .save:hover:not(:disabled) { background: var(--notes-accent-soft); }
+.notes-card-draft-actions .save:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* === BOTTOM-RIGHT DRAWER (always available, primary fallback below breakpoint) === */
+
+.notes-drawer {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 40;
+  font-family: var(--notes-font-sans);
+}
+.notes-drawer-toggle {
+  background: var(--notes-bg-surface);
+  border: 1px solid rgba(var(--notes-accent-rgb), 0.35);
+  color: var(--notes-accent);
+  padding: 10px 16px;
+  cursor: pointer;
+  font-family: var(--notes-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 2px;
+  transition: background 0.12s;
+}
+.notes-drawer-toggle:hover {
+  background: rgba(var(--notes-accent-rgb), 0.08);
+}
+.notes-drawer-count-badge {
+  background: rgba(var(--notes-accent-rgb), 0.18);
+  color: var(--notes-accent-soft);
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.notes-drawer-panel {
+  display: none;
+  position: absolute;
+  bottom: 52px;
+  right: 0;
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  max-height: 440px;
+  background: var(--notes-bg-surface);
+  border: 1px solid rgba(var(--notes-accent-rgb), 0.35);
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.5);
+  flex-direction: column;
+  border-radius: 3px;
+}
+.notes-drawer.open .notes-drawer-panel { display: flex; }
+.notes-drawer-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--notes-rule);
+}
+.notes-drawer-title {
+  font-family: var(--notes-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--notes-accent);
+}
+.notes-drawer-close {
+  background: transparent;
+  border: none;
+  color: var(--notes-ink-mute);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 4px 8px;
+}
+.notes-drawer-list {
+  overflow-y: auto;
+  max-height: 380px;
+  padding: 4px 0;
+}
+.notes-drawer-empty {
+  color: var(--notes-ink-mute);
+  font-size: 12.5px;
+  font-style: italic;
+  padding: 24px 16px;
+  text-align: center;
+  line-height: 1.5;
+}
+.notes-drawer-item {
+  padding: 12px 16px;
+  border-bottom: 1px dashed var(--notes-rule);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.notes-drawer-item:hover { background: rgba(var(--notes-accent-rgb), 0.05); }
+.notes-drawer-item:last-child { border-bottom: none; }
+.notes-drawer-item-label {
+  font-family: var(--notes-font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--notes-accent);
+  margin-bottom: 6px;
+}
+.notes-drawer-item-body {
+  color: var(--notes-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 300;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.notes-drawer-item-time {
+  font-family: var(--notes-font-mono);
+  font-size: 10px;
+  color: var(--notes-ink-mute);
+  letter-spacing: 0.04em;
+  margin-top: 8px;
+}
+
+/* === RESPONSIVE =========================================================== */
+/* Hide the rail below a configurable breakpoint; the drawer + window.prompt
+   fallback take over on narrow viewports. */
+
+@media (max-width: 1199px) {
+  .notes-rail { display: none; }
+}
+
+@media (max-width: 760px) {
+  .notes-toolbar { top: 12px; right: 12px; }
+  .notes-drawer  { bottom: 12px; right: 12px; }
+  .notes-drawer-panel { width: calc(100vw - 24px); }
+}

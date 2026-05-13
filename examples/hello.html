@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>railnote · hello</title>
+  <link rel="stylesheet" href="http://127.0.0.1:5599/runtime.css">
+  <style>
+    :root {
+      --bg: #14110d;
+      --ink: #ece6d6;
+      --ink-mute: #8a8273;
+      --accent: #7ea8b8;
+      --rule: #2c2820;
+
+      /* Make room for the rail on wide viewports */
+    }
+    html, body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+      font-weight: 300;
+      line-height: 1.6;
+      margin: 0;
+      padding: 0;
+    }
+    main {
+      max-width: 640px;
+      margin: 80px auto 120px;
+      padding: 0 24px;
+    }
+    @media (min-width: 1200px) {
+      main { margin-left: 80px; margin-right: var(--notes-rail-offset); }
+    }
+    h1 {
+      font-family: "IBM Plex Mono", "Menlo", monospace;
+      font-size: 22px;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      margin: 0 0 6px;
+    }
+    .subtitle {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11.5px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--ink-mute);
+      margin: 0 0 40px;
+    }
+    p { margin: 0 0 18px; }
+    code {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 0.88em;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 1px 6px;
+      border-radius: 3px;
+      color: var(--accent);
+    }
+    hr {
+      border: none;
+      border-top: 1px dashed var(--rule);
+      margin: 32px 0;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Server-down fallback: visible only if runtime.css fails to load. -->
+  <div class="railnote-server-fallback" style="background:#fff3cd;border:1px solid #f0c674;color:#7a5c00;padding:12px 16px;border-radius:6px;margin:16px;font-family:system-ui;max-width:640px;">
+    ⚠️ railnote server isn't running. Run <code style="background:rgba(0,0,0,0.06);padding:1px 5px;border-radius:3px;">node scripts/notes-server.mjs</code> from the railnote repo root and reload this page to enable inline notes.
+  </div>
+
+  <main>
+    <h1>railnote · hello</h1>
+    <p class="subtitle">A minimal commentable artifact</p>
+
+    <p>This is a small demonstration page. The right-margin rail you see contains a starter note. Click any paragraph — including this one — to leave a new note. Hit <code>Cmd/Ctrl + Enter</code> in the textarea to save, or <code>Esc</code> to cancel.</p>
+
+    <p>Notes persist into this very file, inside an embedded <code>&lt;script id="html-notes"&gt;</code> JSON block. Refresh the page; your notes will still be here. Open the file in an editor; you'll see them in the source. The railnote server writes only that block — nothing else in the file is touched.</p>
+
+    <hr>
+
+    <p>The starter note below this paragraph is marked as <em>addressed</em>, so it appears slightly dimmed in the rail with a ✓ prefix. Click "Reopen" on its card if you want to flip it back to open.</p>
+
+    <p>Try deleting a note: click its card to expand, then click "Delete". The previous state is rotated into <code>scripts/notes-runtime/.backups/</code> automatically — recovery is one <code>curl</code> away if you need it. (See the README for the recovery snippet.)</p>
+
+    <p>That's the whole demo. The next HTML artifact you make commentable will work exactly the same way — embed three lines, drop in an empty <code>html-notes</code> block, and you're done.</p>
+  </main>
+
+  <script id="html-notes" type="application/json">
+{
+  "version": 1,
+  "lastSaved": "2026-05-13T22:48:53.945Z",
+  "notes": [
+    {
+      "id": "n_starter_open",
+      "anchor": "doc__p_2",
+      "label": "Notes persist into this very file…",
+      "body": "Try clicking the paragraph at the top — leave a note here, refresh, and watch it stick. This card is an example of an OPEN note.",
+      "createdAt": "2026-05-13T20:00:00.000Z",
+      "updatedAt": "2026-05-13T20:00:00.000Z"
+    },
+    {
+      "id": "n_starter_addressed",
+      "anchor": "doc__p_3",
+      "label": "The starter note below this paragraph is marked…",
+      "body": "This is what an ADDRESSED note looks like — dimmed, with a ✓ in the anchor label. It signals to readers that a note has been resolved.",
+      "createdAt": "2026-05-13T20:00:00.000Z",
+      "updatedAt": "2026-05-13T20:00:30.000Z",
+      "status": "addressed",
+      "addressedAt": "2026-05-13T20:00:30.000Z"
+    }
+  ]
+}
+  </script>
+  <script src="http://127.0.0.1:5599/runtime.js" defer></script>
+</body>
+</html>

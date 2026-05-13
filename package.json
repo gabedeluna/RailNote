@@ -1,0 +1,28 @@
+{
+  "name": "railnote",
+  "version": "0.1.0",
+  "description": "Inline notes for any HTML artifact — a local server + a three-line embed. Built for AI agents and humans.",
+  "license": "MIT",
+  "author": "Gabriel DeLuna",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gabedeluna/railnote.git"
+  },
+  "keywords": [
+    "html",
+    "notes",
+    "annotation",
+    "claude-code",
+    "ai-agents",
+    "commentable",
+    "review"
+  ],
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/notes-server.mjs",
+    "notes": "node scripts/notes-server.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
