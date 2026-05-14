@@ -43,9 +43,9 @@
   --notes-font-sans:  "IBM Plex Sans", system-ui, sans-serif;
 
   /* ── Geometry ────────────────────────────────────────────────────────── */
-  --notes-rail-width:   320px;
-  --notes-rail-offset:  360px;     /* rail-width + a comfortable gutter — use in your artifact's layout to make room */
-  --notes-rail-min-vw:  1200px;    /* rail hidden below this viewport width */
+  --notes-rail-width:   280px;
+  --notes-rail-offset:  320px;     /* rail-width + a comfortable gutter — use in your artifact's layout to make room */
+  --notes-rail-min-vw:  1000px;    /* rail hidden below this viewport width */
 }
 
 body { position: relative; }
@@ -143,6 +143,146 @@ body { position: relative; }
   border-radius: 2px;
 }
 
+/* === DEBUG LAYOUT OVERLAY ================================================ */
+/* Toggle with Alt+D (or `document.body.dataset.notesDebug = '1'`).
+   Magenta = anchor element top edge.   Cyan = card top edge.
+   Green = rail top edge + horizontal alignment guides.
+   If magenta and cyan don't line up at the same Y, alignment is broken. */
+body[data-notes-debug] .annotatable {
+  outline: 1px dashed rgba(220, 70, 220, 0.55);
+  outline-offset: -1px;
+  position: relative;
+}
+body[data-notes-debug] .annotatable::before {
+  content: "↤ anchor.top (" attr(data-note-anchor) ")";
+  position: absolute;
+  top: 0;
+  left: -8px;
+  transform: translateX(-100%);
+  font: 700 10px/1 ui-monospace, monospace;
+  color: rgba(220, 70, 220, 1);
+  background: rgba(255, 255, 255, 0.92);
+  padding: 2px 4px;
+  border: 1px solid rgba(220, 70, 220, 0.6);
+  border-radius: 2px;
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 200;
+}
+body[data-notes-debug] .annotatable {
+  border-top: 2px solid rgba(220, 70, 220, 0.9) !important;
+}
+body[data-notes-debug] .notes-card {
+  border-top: 2px solid rgba(20, 200, 220, 0.9) !important;
+  box-shadow: 0 0 0 1px rgba(20, 200, 220, 0.5), 0 6px 18px rgba(0, 0, 0, 0.28) !important;
+}
+body[data-notes-debug] .notes-card::after {
+  content: "card.top → " attr(data-debug-top);
+  position: absolute;
+  top: -16px;
+  left: 0;
+  font: 700 10px/1 ui-monospace, monospace;
+  color: rgba(20, 200, 220, 1);
+  background: rgba(255, 255, 255, 0.92);
+  padding: 2px 4px;
+  border: 1px solid rgba(20, 200, 220, 0.6);
+  border-radius: 2px;
+  white-space: nowrap;
+  z-index: 200;
+}
+
+/* Rail container — normally invisible/zero-height. In debug mode, give it
+   a visible outline + min-height so we can see its bounds, plus a label
+   showing its actual rendered document Y. */
+body[data-notes-debug] .notes-rail {
+  outline: 2px solid rgba(60, 200, 60, 0.85);
+  background: rgba(60, 200, 60, 0.04);
+  min-height: 100vh;
+}
+body[data-notes-debug] .notes-rail::before {
+  content: "RAIL TOP → " attr(data-debug-top);
+  position: absolute;
+  top: -18px;
+  left: 0;
+  font: 700 11px/1 ui-monospace, monospace;
+  color: rgba(40, 160, 40, 1);
+  background: rgba(255, 255, 255, 0.95);
+  padding: 3px 6px;
+  border: 1px solid rgba(60, 200, 60, 0.7);
+  border-radius: 2px;
+  white-space: nowrap;
+  z-index: 200;
+}
+
+/* Horizontal alignment guides — full-viewport-width dashed lines injected
+   by the runtime at key Y values, so misalignment is visible at a glance. */
+.notes-debug-guide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top-width: 1px;
+  border-top-style: dashed;
+  pointer-events: none;
+  z-index: 199;
+}
+.notes-debug-guide::after {
+  content: attr(data-label);
+  position: absolute;
+  right: 8px;
+  top: -12px;
+  font: 700 10px/1 ui-monospace, monospace;
+  background: rgba(255, 255, 255, 0.95);
+  padding: 2px 4px;
+  border-radius: 2px;
+  color: inherit;
+}
+.notes-debug-guide.guide-rail   { border-top-color: rgba(60, 200, 60, 0.9);  color: rgba(40, 160, 40, 1); }
+.notes-debug-guide.guide-anchor { border-top-color: rgba(220, 70, 220, 0.9); color: rgba(180, 40, 180, 1); }
+.notes-debug-guide.guide-card   { border-top-color: rgba(20, 200, 220, 0.9); color: rgba(20, 150, 170, 1); }
+
+/* === GHOST RAIL (NARROW-VIEWPORT MINIMAP) ================================ */
+/* When the full rail is hidden by the responsive breakpoint, this thin
+   right-edge column shows a tick mark for every note at its anchor's Y
+   position. Click a tick to jump to the anchor. Hidden by default; the
+   media query at the bottom of this stylesheet flips it on. */
+
+.notes-ghost-rail {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: 4px;
+  width: 20px;
+  pointer-events: none;
+  z-index: 25;
+}
+.notes-ghost-tick {
+  position: absolute;
+  right: 2px;
+  width: 14px;
+  height: 4px;
+  background: var(--notes-accent);
+  border: none;
+  border-radius: 2px;
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  opacity: 0.55;
+  box-shadow: 0 0 6px rgba(var(--notes-accent-rgb), 0.35);
+  transition: opacity 0.15s, width 0.15s, right 0.15s;
+}
+.notes-ghost-tick:hover,
+.notes-ghost-tick:focus-visible {
+  opacity: 1;
+  width: 22px;
+  right: 0;
+  outline: none;
+}
+.notes-ghost-tick.addressed {
+  background: var(--notes-sage);
+  box-shadow: 0 0 6px rgba(139, 168, 139, 0.4);
+}
+
 /* === RIGHT-MARGIN RAIL ==================================================== */
 /* Degenerate 0-height container; cards float at absolute Y values set by JS
    so each card aligns with its anchor element's vertical position. */
@@ -163,7 +303,7 @@ body { position: relative; }
   background: var(--notes-bg-surface);
   border: 1px solid rgba(var(--notes-accent-rgb), 0.32);
   border-left: 2px solid var(--notes-accent);
-  padding: 10px 12px 11px;
+  padding: 4px 12px 10px;
   border-radius: 2px;
   font-family: var(--notes-font-sans);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
@@ -360,6 +500,19 @@ body { position: relative; }
   font-weight: 600;
   letter-spacing: 0;
 }
+/* Hint shown next to the count badge when the full rail is hidden by the
+   responsive breakpoint. Tells the user there's a richer view available if
+   they widen the window. Hidden by default; flipped on in the media query
+   below. */
+.notes-drawer-rail-hint {
+  display: none;
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: none;
+  color: var(--notes-ink-mute);
+  margin-left: 2px;
+  font-weight: 400;
+}
 .notes-drawer-panel {
   display: none;
   position: absolute;
@@ -445,11 +598,13 @@ body { position: relative; }
 }
 
 /* === RESPONSIVE =========================================================== */
-/* Hide the rail below a configurable breakpoint; the drawer + window.prompt
-   fallback take over on narrow viewports. */
+/* Hide the rail below a configurable breakpoint; the ghost rail (minimap)
+   and the bottom-right drawer take over on narrow viewports. */
 
-@media (max-width: 1199px) {
+@media (max-width: 999px) {
   .notes-rail { display: none; }
+  .notes-ghost-rail { display: block; }
+  .notes-drawer-rail-hint { display: inline; }
 }
 
 @media (max-width: 760px) {

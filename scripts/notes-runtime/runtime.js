@@ -15,6 +15,10 @@
  *
  * Skip an element from annotation: add `data-no-notes` attribute on it
  * (or any ancestor).
+ *
+ * Debug overlay: press Alt+D (or append #notes-debug to the URL). Reveals
+ * magenta anchor.top markers, cyan card.top markers, and a green rail outline
+ * plus horizontal alignment guides. See `setNotesDebug` below.
  * ============================================================================ */
 
 (function () {
@@ -101,6 +105,17 @@
     r.setAttribute('aria-label', 'Notes rail');
     document.body.appendChild(r);
   }
+  // Ghost rail: a thin minimap visible only at viewport widths where the
+  // full rail is hidden. One tick per note, vertically aligned with its
+  // anchor; click jumps to the anchor and flashes it.
+  function injectGhostRail() {
+    if (document.getElementById('notes-ghost-rail')) return;
+    var g = document.createElement('aside');
+    g.className = 'notes-ghost-rail';
+    g.id = 'notes-ghost-rail';
+    g.setAttribute('aria-label', 'Notes minimap');
+    document.body.appendChild(g);
+  }
   function injectDrawer() {
     if (document.getElementById('notes-drawer')) return;
     var d = document.createElement('div');
@@ -110,6 +125,7 @@
       '<button class="notes-drawer-toggle" id="notes-drawer-toggle" type="button">' +
         'Notes' +
         '<span class="notes-drawer-count-badge" id="notes-drawer-count">0</span>' +
+        '<span class="notes-drawer-rail-hint" aria-hidden="true">↔ widen for rail</span>' +
       '</button>' +
       '<div class="notes-drawer-panel">' +
         '<div class="notes-drawer-head">' +
@@ -209,6 +225,18 @@
     }
     reloadSource.addEventListener('reload', function () {
       if (Date.now() < selfWriteIgnoreUntil) return;
+      // Don't kill an in-progress draft or active text edit. Editors that
+      // touch the file (format-on-save, etc.) fire mtime changes; reloading
+      // mid-typing wipes the user's draft. Defer in those cases.
+      if (document.querySelector('.notes-card.draft')) {
+        console.log('[notes] reload deferred: draft card open');
+        return;
+      }
+      var active = document.activeElement;
+      if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+        console.log('[notes] reload deferred: text input focused');
+        return;
+      }
       window.location.reload();
     });
     reloadSource.addEventListener('error', function () {
@@ -253,17 +281,37 @@
     });
   }
 
+  // Document Y of the rail's top edge. The rail is appended to body with
+  // CSS `top: 0`, but its actual document Y can be > 0 if body is shifted
+  // (most commonly by margin collapse from a first-child with margin-top).
+  // Cards' `style.top` is relative to the rail, so we MUST subtract this to
+  // align cards with their anchors in document space.
+  function getRailDocY() {
+    var rail = document.getElementById('notes-rail');
+    return rail ? rail.getBoundingClientRect().top + window.scrollY : 0;
+  }
+  function getGhostRailDocY() {
+    var g = document.getElementById('notes-ghost-rail');
+    return g ? g.getBoundingClientRect().top + window.scrollY : 0;
+  }
+
   // ── Rail positioning + collision-aware rendering ───────────────────────
+  // Prefer to sit 24px past the content's right edge. If the viewport is too
+  // narrow for that, clamp the rail to fit inside the viewport — overlapping
+  // the content slightly is acceptable as a "last few hundred pixels before
+  // the rail disappears entirely" mode.
   function positionRail() {
     var rail = document.getElementById('notes-rail');
     if (!rail) return;
     var contentRoot = getContentRoot();
-    var railWidth = rail.offsetWidth || 320;
+    var railWidth = rail.offsetWidth || 280;
+    var maxLeft = Math.max(0, window.innerWidth + window.scrollX - railWidth - 12);
     if (contentRoot === document.body) {
-      rail.style.left = (window.innerWidth - railWidth - 24) + 'px';
+      rail.style.left = maxLeft + 'px';
     } else {
       var rect = contentRoot.getBoundingClientRect();
-      rail.style.left = (rect.right + window.scrollX + 24) + 'px';
+      var preferred = rect.right + window.scrollX + 24;
+      rail.style.left = Math.min(preferred, maxLeft) + 'px';
     }
   }
 
@@ -289,27 +337,63 @@
     }).filter(function (e) { return e.y >= 0; })
       .sort(function (a, b) { return a.y - b.y; });
 
+    var railOffset = getRailDocY();
     withY.forEach(function (entry) {
       var card = makeCard(entry.note);
-      card.style.top = entry.y + 'px';
+      card.style.top = (entry.y - railOffset) + 'px';
       rail.appendChild(card);
     });
 
     requestAnimationFrame(resolveCollisions);
+    renderGhostRail();
     renderDrawer();
+  }
+
+  // Render the minimap ticks. Cheap to rebuild from scratch each call.
+  function renderGhostRail() {
+    var ghost = document.getElementById('notes-ghost-rail');
+    if (!ghost) return;
+    ghost.innerHTML = '';
+    var ghostOffset = getGhostRailDocY();
+    notes.forEach(function (n) {
+      var anchorEl = document.querySelector('[data-note-anchor="' + n.anchor + '"]');
+      if (!anchorEl) return;
+      var y = anchorEl.getBoundingClientRect().top + window.scrollY - ghostOffset;
+      var tick = document.createElement('button');
+      tick.type = 'button';
+      tick.className = 'notes-ghost-tick' + (n.status === 'addressed' ? ' addressed' : '');
+      tick.style.top = y + 'px';
+      tick.title = (n.label || '') + (n.body ? ' — ' + n.body.slice(0, 80) : '');
+      tick.setAttribute('aria-label', 'Jump to note: ' + (n.label || 'unlabeled'));
+      tick.addEventListener('click', function () {
+        anchorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        anchorEl.classList.add('notes-anchor-highlight');
+        setTimeout(function () { anchorEl.classList.remove('notes-anchor-highlight'); }, 1800);
+      });
+      tick.addEventListener('mouseenter', function () {
+        anchorEl.classList.add('notes-anchor-highlight');
+      });
+      tick.addEventListener('mouseleave', function () {
+        anchorEl.classList.remove('notes-anchor-highlight');
+      });
+      ghost.appendChild(tick);
+    });
   }
 
   function resolveCollisions() {
     var rail = document.getElementById('notes-rail');
     if (!rail) return;
     var cards = Array.from(rail.querySelectorAll('.notes-card'));
+    var railOffset = getRailDocY();
 
-    // Reset to natural Y so cards float back up when room frees.
+    // Reset to natural Y so cards float back up when room frees. naturalY
+    // is stored as RAIL-RELATIVE (already adjusted for the rail's document
+    // offset) so collision math compares apples to apples.
     cards.forEach(function (c) {
       var anchor = c.dataset.anchor;
       var anchorEl = anchor ? document.querySelector('[data-note-anchor="' + anchor + '"]') : null;
       var naturalY = anchorEl
-        ? anchorEl.getBoundingClientRect().top + window.scrollY
+        ? (anchorEl.getBoundingClientRect().top + window.scrollY - railOffset)
         : parseFloat(c.style.top) || 0;
       c.dataset.naturalY = naturalY;
     });
@@ -317,12 +401,106 @@
       return parseFloat(a.dataset.naturalY || 0) - parseFloat(b.dataset.naturalY || 0);
     });
     var prevBottom = 0;
+    var debug = document.body.dataset.notesDebug === '1';
+    // Always clear any prior debug guides; only re-inject if debug is on.
+    // Without unconditional removal, toggling debug off would leave orphaned
+    // horizontal guide DIVs persistent on the page.
+    Array.from(document.querySelectorAll('.notes-debug-guide')).forEach(function (g) { g.remove(); });
+    if (!debug) {
+      delete rail.dataset.debugTop;
+      cards.forEach(function (c) { delete c.dataset.debugTop; });
+    }
+    if (debug) {
+      // Log the rail's own rendered top — if it's not at 0 in document
+      // coords, every card inherits that offset.
+      var railRect = rail.getBoundingClientRect();
+      var bodyRect = document.body.getBoundingClientRect();
+      var railTopDoc = railRect.top + window.scrollY;
+      rail.dataset.debugTop = Math.round(railTopDoc) + 'px (offsetTop=' + rail.offsetTop + ' offsetParent=' + (rail.offsetParent ? rail.offsetParent.tagName : 'null') + ')';
+      var railGuide = document.createElement('div');
+      railGuide.className = 'notes-debug-guide guide-rail';
+      railGuide.style.top = railTopDoc + 'px';
+      railGuide.setAttribute('data-label', 'rail.top = ' + Math.round(railTopDoc));
+      document.body.appendChild(railGuide);
+      console.log('[notes:debug] containers', {
+        'rail-top-doc': railTopDoc,
+        'rail-offsetTop': rail.offsetTop,
+        'rail-offsetParent': rail.offsetParent ? rail.offsetParent.tagName + (rail.offsetParent.id ? '#' + rail.offsetParent.id : '') : 'null',
+        'body-top-doc': bodyRect.top + window.scrollY,
+        'body-position': getComputedStyle(document.body).position,
+        'body-margin-top': getComputedStyle(document.body).marginTop,
+        'body-padding-top': getComputedStyle(document.body).paddingTop,
+        'html-margin-top': getComputedStyle(document.documentElement).marginTop,
+        'html-padding-top': getComputedStyle(document.documentElement).paddingTop,
+        'scrollY': window.scrollY,
+      });
+    }
     cards.forEach(function (c) {
       var naturalY = parseFloat(c.dataset.naturalY || 0);
       var top = Math.max(naturalY, prevBottom + 8);
       c.style.top = top + 'px';
       prevBottom = top + c.offsetHeight;
+      if (debug) {
+        var anchor = c.dataset.anchor;
+        var anchorEl = anchor ? document.querySelector('[data-note-anchor="' + anchor + '"]') : null;
+        var anchorTopDoc = anchorEl ? anchorEl.getBoundingClientRect().top + window.scrollY : null;
+        var cardRect = c.getBoundingClientRect();
+        var cardTopDoc = cardRect.top + window.scrollY;
+        c.dataset.debugTop = Math.round(top) + ' | actual=' + Math.round(cardTopDoc) + ' | anchor=' + Math.round(anchorTopDoc);
+        // Inject horizontal guides at this card's anchor.top and card.top.
+        if (anchorTopDoc != null) {
+          var ag = document.createElement('div');
+          ag.className = 'notes-debug-guide guide-anchor';
+          ag.style.top = anchorTopDoc + 'px';
+          ag.setAttribute('data-label', 'anchor.top = ' + Math.round(anchorTopDoc));
+          document.body.appendChild(ag);
+        }
+        var cg = document.createElement('div');
+        cg.className = 'notes-debug-guide guide-card';
+        cg.style.top = cardTopDoc + 'px';
+        cg.setAttribute('data-label', 'card.top = ' + Math.round(cardTopDoc));
+        document.body.appendChild(cg);
+        console.log('[notes:debug] card', {
+          anchor: anchor,
+          'css-top-set': top,
+          'card-actual-top-doc': cardTopDoc,
+          'anchor-top-doc': anchorTopDoc,
+          'delta(card-anchor)': anchorTopDoc != null ? cardTopDoc - anchorTopDoc : 'n/a',
+        });
+      }
     });
+  }
+
+  // Debug overlay toggle — Alt+D. Persists across reloads via URL hash so
+  // any SSE-triggered page reload doesn't lose the overlay (or the draft).
+  function setNotesDebug(on) {
+    if (on) {
+      document.body.dataset.notesDebug = '1';
+      try { sessionStorage.setItem('notesDebug', '1'); } catch (e) {}
+      if (window.location.hash !== '#notes-debug') {
+        history.replaceState(null, '', window.location.pathname + window.location.search + '#notes-debug');
+      }
+    } else {
+      delete document.body.dataset.notesDebug;
+      try { sessionStorage.removeItem('notesDebug'); } catch (e) {}
+      if (window.location.hash === '#notes-debug') {
+        history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    }
+    renderRail();
+  }
+  function bindDebugHotkey() {
+    document.addEventListener('keydown', function (e) {
+      if (e.altKey && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault();
+        setNotesDebug(document.body.dataset.notesDebug !== '1');
+      }
+    });
+    var persistedOn = false;
+    try { persistedOn = sessionStorage.getItem('notesDebug') === '1'; } catch (e) {}
+    if (persistedOn || (window.location && window.location.hash === '#notes-debug')) {
+      setNotesDebug(true);
+    }
   }
 
   // ── Card factory ───────────────────────────────────────────────────────
@@ -469,7 +647,7 @@
         '<button class="cancel" type="button">Cancel</button>' +
         '<button class="save" type="button" disabled>Save</button>' +
       '</div>';
-    draft.style.top = (anchorEl.getBoundingClientRect().top + window.scrollY) + 'px';
+    draft.style.top = (anchorEl.getBoundingClientRect().top + window.scrollY - getRailDocY()) + 'px';
     rail.appendChild(draft);
     requestAnimationFrame(resolveCollisions);
 
@@ -638,6 +816,7 @@
 
     injectToolbar();
     injectRail();
+    injectGhostRail();
     injectDrawer();
 
     loadNotes();
@@ -654,6 +833,7 @@
     });
 
     window.addEventListener('resize', scheduleRailRerender);
+    bindDebugHotkey();
     if (document.fonts && document.fonts.ready) {
       document.fonts.ready.then(function () { renderRail(); });
     }

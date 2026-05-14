@@ -1,6 +1,6 @@
 {
   "name": "railnote",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Inline notes for any HTML artifact — a local server + a three-line embed. Built for AI agents and humans.",
   "license": "MIT",
   "author": "Gabriel DeLuna",

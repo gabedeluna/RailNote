@@ -59,7 +59,7 @@ The runtime imposes no fonts, colors, layout, or structure. Design the artifact 
   --notes-accent: #ff6b6b;
   --notes-sage: #88c088;
   --notes-font-mono: "JetBrains Mono", monospace;
-  --notes-rail-width: 360px;
+  --notes-rail-width: 320px;
 }
 ```
 
@@ -74,15 +74,34 @@ Available tokens: `--notes-accent`, `--notes-accent-soft`, `--notes-sage`, `--no
 
 **Skip an element from annotation** — `data-no-notes` attribute on it or any ancestor.
 
-**Make room for the rail** — the rail wants ~360px of right margin. If the artifact uses a centered max-width column with empty right gutter, the rail fits naturally. For full-width artifacts:
+**Layout your content for the rail** — the rail occupies ~280px on the right side of the viewport at widths ≥ 1000px. The wrong move is `margin: 0 auto` (centering a max-width column), because the wasted left margin forces the viewport to be much wider before the rail can fit, and the rail then floats inside that empty right gutter.
+
+The right pattern is **left-align the content with a fixed left margin** and let the rail occupy the empty space to the right of the content column. **Do NOT add right padding to your content** — that shrinks the content's effective width whenever the rail shows, which is jarring. Content width should stay constant; the rail just uses whatever space is to the right.
 
 ```css
-@media (min-width: 1200px) {
-  body { padding-right: var(--notes-rail-offset); }
+body { margin: 0; }
+.page {
+  max-width: 760px;
+  margin: 80px 0 120px 80px;       /* top, right=0, bottom, left=80 — NOT auto */
+  padding: 0 36px 0 0;             /* internal padding only — content width is fixed */
 }
 ```
 
-The rail auto-hides below 1199px viewport width; the bottom-right drawer + a `window.prompt` fallback take over.
+The rail's runtime positions itself 24px past `.page`'s right edge (here, at left+max-width = 840px). At viewport widths ≥ ~1144px (= 80 + 760 + 24 + 280) the rail fits cleanly past the content. Between 1000–1144px the rail clamps to fit and may slightly overlap the content's right edge — preferable to disappearing. Below 1000px the rail hides entirely; a right-edge **ghost rail** (a thin minimap with one tick per note, click to jump) and the bottom-right drawer take over. The drawer's toggle gains a `↔ widen for rail` hint so the user knows the full rail is available at wider widths.
+
+Pick your `max-width` and `margin-left` with the rail width in mind: `viewport_for_clean_rail = margin-left + max-width + 24 + 280`. If you want the rail to fit without overlap at 1200px viewports, set `margin-left: 80px` and `max-width: 800px` (80 + 800 + 24 + 280 = 1184px, clean above that).
+
+## Debug overlay
+
+If notes ever look misaligned with their anchor elements, press **Alt+D** in the browser (or append `#notes-debug` to the URL) to reveal the debug overlay:
+
+- **Magenta** outlines + labels mark each annotatable element's top edge and `data-note-anchor` id
+- **Cyan** outlines + labels mark each card's set/actual position
+- **Green** outline shows the rail's containing block and its document Y
+- **Horizontal dashed guides** span the viewport at the rail's, anchor's, and card's top Y so misalignment is visible at a glance
+- The browser console gets per-card diagnostic logs (anchor Y vs card Y vs delta)
+
+Toggle off the same way (Alt+D), or remove the `#notes-debug` hash. State persists across reloads via `sessionStorage` so any auto-reload from the file watcher doesn't lose the overlay.
 
 ## Cross-document links
 
