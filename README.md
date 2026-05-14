@@ -61,6 +61,10 @@ After install, any time you ask Claude to create an HTML doc you want to review,
 
 Notes live inside the HTML file itself, inside a `<script id="html-notes" type="application/json">` block. Every write to the file rotates a snapshot of the previous state into `scripts/notes-runtime/.backups/`, keeping the last 20 per file. Nothing else in your file is touched.
 
+## Hot reload pauses while you're writing a note
+
+The server watches each commentable file's mtime and pushes a `reload` event to the open browser whenever the file changes — so an AI agent editing the artifact (or your editor format-on-save) refreshes the page automatically. **One exception:** if you have an unsaved draft card open or any text input focused, the reload is deferred and retried after you save, cancel, or stop typing for ~1.5 seconds. This keeps editor activity from wiping a draft mid-sentence. You'll see `[notes] reload deferred: …` in the browser console while a reload is parked. Saves you make from the rail's own UI never trigger a self-reload (the runtime sends a per-browser `clientId` and the server suppresses the echo back to that client).
+
 ## Endpoints
 
 | Method | Path | Purpose |

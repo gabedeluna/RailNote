@@ -11,9 +11,14 @@
  *   GET  /health                          → { ok, root }
  *   GET  /notes?path=<rel>                → { version, notes, lastSaved, purgedHighlights }
  *
- *   PUT  /notes        { path, notes }    → replace entire notes array (browser
+ *   PUT  /notes        { path, notes,
+ *                        clientId? }      → replace entire notes array (browser
  *                                            runtime uses this; it owns the
- *                                            canonical in-memory state)
+ *                                            canonical in-memory state).
+ *                                            `clientId` lets the server suppress
+ *                                            the SSE reload echo for that one
+ *                                            browser, so a save doesn't bounce
+ *                                            back as a reload that wipes drafts.
  *   POST /notes        { path, notes }    → ALIAS for PUT /notes (transition).
  *                                            Prefer PUT going forward.
  *   POST /notes/upsert { path,
@@ -26,8 +31,13 @@
  *                                            Each entry inlines its notes JSON so
  *                                            recovery is a single PUT away.
  *
- *   GET  /reload-events?path=<rel>        → SSE stream: emits `reload` whenever
- *                                            the host file's mtime changes.
+ *   GET  /reload-events?path=<rel>&clientId=<id>
+ *                                         → SSE stream: emits `reload` whenever
+ *                                            the host file's mtime changes. The
+ *                                            `clientId` is matched against the
+ *                                            same id sent on PUT /notes so the
+ *                                            server can skip echoing a browser's
+ *                                            own save back at it.
  *
  * Backups: every successful write rotates a snapshot of the PRIOR notes block
  * into `scripts/notes-runtime/.backups/<sanitized-path>-<iso>.json`, keeping
@@ -72,11 +82,15 @@ const NOTES_BLOCK_RE = /(<script id="html-notes" type="application\/json">)([\s\
 //   sseClientsByFile : absPath → Set<ServerResponse>  active SSE clients
 //   dirWatchers      : absDir  → { watcher, refCount } shared watcher per dir
 //   debounceTimers   : absPath → Timeout              coalesces rapid events
+//   selfWriteSuppressionsByFile : absPath → Map<clientId, { until, remaining }>
 const sseClientsByFile = new Map();
 const dirWatchers = new Map();
 const debounceTimers = new Map();
+const selfWriteSuppressionsByFile = new Map();
 const FS_DEBOUNCE_MS = 120;
 const SSE_HEARTBEAT_MS = 25_000;
+const SELF_WRITE_SUPPRESS_MS = 10_000;
+const SELF_WRITE_SUPPRESS_EVENTS = 3;
 
 // fs.watch alone is not enough on Windows. Editor tools that write from WSL
 // via the `/mnt/c/...` mapping update the file's mtime on the Windows side
@@ -140,6 +154,27 @@ function readBody(req) {
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
+  });
+}
+
+function normalizeClientId(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 120 || !/^[a-zA-Z0-9_.:-]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function suppressSelfWriteReload(absPath, clientId) {
+  const normalized = normalizeClientId(clientId);
+  if (!normalized) return;
+  let suppressions = selfWriteSuppressionsByFile.get(absPath);
+  if (!suppressions) {
+    suppressions = new Map();
+    selfWriteSuppressionsByFile.set(absPath, suppressions);
+  }
+  suppressions.set(normalized, {
+    until: Date.now() + SELF_WRITE_SUPPRESS_MS,
+    remaining: SELF_WRITE_SUPPRESS_EVENTS,
   });
 }
 
@@ -291,6 +326,11 @@ async function commitNotesBlock(abs, relPath, current, nextNotes, opts) {
  * Browser runtime uses this — it holds the in-memory canonical state and
  * owns every interactive mutation.
  *
+ * `clientId` (optional): when provided, the server suppresses the next few
+ * SSE `reload` events to that specific client so the browser doesn't bounce
+ * its own save back as a reload. Suppression is bounded by time and event
+ * count so unrelated edits aren't hidden indefinitely.
+ *
  * Use this from agents / CLIs ONLY when you intend to wipe sibling notes.
  * For per-note adds / edits / deletes, use POST /notes/upsert instead.
  */
@@ -311,6 +351,7 @@ async function handlePutNotes(req, res) {
     return send(res, 400, { error: e.message });
   }
   const relPath = relative(PROJECT_ROOT, abs).replace(/\\/g, '/');
+  const clientId = normalizeClientId(body.clientId);
 
   let current;
   try {
@@ -320,9 +361,11 @@ async function handlePutNotes(req, res) {
   }
 
   try {
+    suppressSelfWriteReload(abs, clientId);
     const payload = await commitNotesBlock(abs, relPath, current, body.notes, {
       purgedHighlights: body.purgedHighlights,
     });
+    suppressSelfWriteReload(abs, clientId);
     return send(res, 200, {
       ok: true,
       lastSaved: payload.lastSaved,
@@ -467,13 +510,27 @@ function broadcastReload(absPath) {
   const clients = sseClientsByFile.get(absPath);
   if (!clients || clients.size === 0) return;
   const payload = `event: reload\ndata: ${JSON.stringify({ mtime: new Date().toISOString() })}\n\n`;
+  const now = Date.now();
+  const suppressions = selfWriteSuppressionsByFile.get(absPath);
   for (const res of clients) {
+    const clientId = res.notesClientId;
+    const suppression = clientId && suppressions ? suppressions.get(clientId) : null;
+    // Skip this client if it has an active suppression: a recent PUT from
+    // this same browser is being echoed back. Bounded by time and event
+    // count so unrelated subsequent edits still propagate.
+    if (suppression && suppression.until > now && suppression.remaining > 0) {
+      suppression.remaining -= 1;
+      if (suppression.remaining <= 0) suppressions.delete(clientId);
+      continue;
+    }
+    if (suppression) suppressions.delete(clientId);
     try {
       res.write(payload);
     } catch {
       // Dead client; cleanup happens on req close.
     }
   }
+  if (suppressions && suppressions.size === 0) selfWriteSuppressionsByFile.delete(absPath);
 }
 
 function scheduleBroadcast(absPath) {
@@ -571,6 +628,7 @@ async function handleReloadEvents(url, req, res) {
   } catch (e) {
     return send(res, 400, { error: e.message });
   }
+  res.notesClientId = normalizeClientId(url.searchParams.get('clientId'));
 
   // Stream headers — keep the connection open.
   res.writeHead(200, {
@@ -612,6 +670,7 @@ async function handleReloadEvents(url, req, res) {
       if (set.size === 0) {
         sseClientsByFile.delete(abs);
         lastMtimeByFile.delete(abs);
+        selfWriteSuppressionsByFile.delete(abs);
       }
     }
     releaseDirWatcher(abs);
@@ -685,11 +744,11 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log('           GET  /health');
   console.log('           GET  /runtime.js · GET /runtime.css');
   console.log('           GET  /notes?path=...');
-  console.log('           PUT  /notes               { path, notes }   (full replace)');
+  console.log('           PUT  /notes               { path, notes, clientId? }   (full replace)');
   console.log('           POST /notes               (alias for PUT — transitional)');
-  console.log('           POST /notes/upsert        { path, upsert?, delete? }  (merge)');
+  console.log('           POST /notes/upsert        { path, upsert?, delete? }   (merge)');
   console.log('           GET  /notes/backups?path=...');
-  console.log('           GET  /reload-events?path=...');
+  console.log('           GET  /reload-events?path=...&clientId=...');
 });
 
 process.on('SIGINT', () => {

@@ -50,10 +50,20 @@
   // Live-reload state. `selfWriteIgnoreUntil` suppresses our own save's
   // echo — when runtime.js POSTs notes, the server's file write fires the
   // SSE reload event back at us. Without this window we'd reload mid-save
-  // and lose scroll / expanded-card state.
+  // and lose scroll / expanded-card state. The server ALSO does per-client
+  // suppression keyed by CLIENT_ID; both layers exist because filesystems
+  // can be slow and either layer alone is racey.
+  var CLIENT_ID = 'notes_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
   var reloadSource = null;
   var selfWriteIgnoreUntil = 0;
-  var SELF_WRITE_IGNORE_MS = 1500;
+  var pendingReloadTimer = null;
+  var pendingReloadSince = 0;
+  var pendingReloadReason = null;
+  var lastTextEditAt = 0;
+  var lastDraftActivityAt = 0;
+  var SELF_WRITE_IGNORE_MS = 5000;
+  var RELOAD_IDLE_MS = 1500;
+  var RELOAD_RETRY_MS = 500;
 
   // ── Utils ──────────────────────────────────────────────────────────────
   function escapeHtml(s) {
@@ -85,6 +95,68 @@
   }
   function getAnnotatableSelector() {
     return document.body.dataset.notesSelector || DEFAULT_SELECTOR;
+  }
+
+  function isTextEntryElement(el) {
+    if (!el) return false;
+    return el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable;
+  }
+
+  function markTextEditActivity() {
+    lastTextEditAt = Date.now();
+  }
+
+  function markDraftActivity() {
+    lastDraftActivityAt = Date.now();
+    markTextEditActivity();
+  }
+
+  function getReloadBlocker() {
+    var now = Date.now();
+    if (document.querySelector('.notes-card.draft')) return 'draft card open';
+    if (isTextEntryElement(document.activeElement)) return 'text input focused';
+    if (now - lastDraftActivityAt < RELOAD_IDLE_MS) return 'recent draft activity';
+    if (now - lastTextEditAt < RELOAD_IDLE_MS) return 'recent text input';
+    return null;
+  }
+
+  function schedulePendingReload(reason, blocker) {
+    if (!pendingReloadSince) {
+      pendingReloadSince = Date.now();
+      pendingReloadReason = reason || 'sse';
+      console.log('[notes] reload deferred: ' + blocker);
+    }
+    clearTimeout(pendingReloadTimer);
+    pendingReloadTimer = setTimeout(function () {
+      pendingReloadTimer = null;
+      attemptPendingReload();
+    }, RELOAD_RETRY_MS);
+  }
+
+  function attemptPendingReload() {
+    var blocker = getReloadBlocker();
+    if (blocker) {
+      schedulePendingReload(pendingReloadReason, blocker);
+      return;
+    }
+    var waited = pendingReloadSince ? Date.now() - pendingReloadSince : 0;
+    var reason = pendingReloadReason || 'sse';
+    pendingReloadSince = 0;
+    pendingReloadReason = null;
+    console.log('[notes] reload proceeding: ' + reason + (waited ? ' after ' + waited + 'ms defer' : ''));
+    window.location.reload();
+  }
+
+  function bindReloadSafetyListeners() {
+    ['input', 'keydown', 'paste', 'compositionstart', 'compositionupdate', 'compositionend'].forEach(function (eventName) {
+      document.addEventListener(eventName, function (e) {
+        if (isTextEntryElement(e.target)) markTextEditActivity();
+        if (e.target && e.target.closest && e.target.closest('.notes-card.draft')) markDraftActivity();
+      }, true);
+    });
+    document.addEventListener('focusin', function (e) {
+      if (isTextEntryElement(e.target)) markTextEditActivity();
+    }, true);
   }
 
   // ── DOM scaffolding — injected into the host page on boot ──────────────
@@ -191,24 +263,34 @@
     // Server's PUT /notes replaces the on-disk array wholesale. (POST /notes
     // is kept as a transitional alias; programmatic writers use
     // POST /notes/upsert for merge semantics so they don't clobber siblings.)
+    // We pass our CLIENT_ID so the server can suppress THIS browser's reload
+    // echo (a per-client suppression layer that's more precise than the
+    // global time window above).
     return fetch(NOTES_SERVER + '/notes', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: serverPath, notes: notes }),
+      body: JSON.stringify({ path: serverPath, notes: notes, clientId: CLIENT_ID }),
     }).then(function (r) {
+      selfWriteIgnoreUntil = Date.now() + SELF_WRITE_IGNORE_MS;
       if (!r.ok) {
         return r.json().then(function (d) {
           throw new Error(d.error || ('HTTP ' + r.status));
         }, function () { throw new Error('HTTP ' + r.status); });
       }
       return r.json();
+    }, function (err) {
+      selfWriteIgnoreUntil = Date.now() + SELF_WRITE_IGNORE_MS;
+      throw err;
     });
   }
 
   // ── Live reload via SSE ────────────────────────────────────────────────
   // The notes-server watches the file's parent directory and pushes a
-  // `reload` event whenever the file changes. We force-reload on receipt,
-  // skipping echoes of our own writes (see `selfWriteIgnoreUntil`).
+  // `reload` event whenever the file changes. We refuse to reload while a
+  // draft is open, a text input is focused, or the user has been typing
+  // recently — instead we defer and retry. Echoes of our own writes are
+  // suppressed twice (once server-side by CLIENT_ID, once client-side by
+  // `selfWriteIgnoreUntil`).
   function openReloadStream() {
     if (!serverPath) return;
     if (typeof EventSource === 'undefined') return;
@@ -216,28 +298,37 @@
       try { reloadSource.close(); } catch (e) { /* noop */ }
       reloadSource = null;
     }
-    var url = NOTES_SERVER + '/reload-events?path=' + encodeURIComponent(serverPath);
+    var url = NOTES_SERVER + '/reload-events?path=' + encodeURIComponent(serverPath) +
+      '&clientId=' + encodeURIComponent(CLIENT_ID);
     try {
       reloadSource = new EventSource(url);
     } catch (e) {
       console.warn('[notes] EventSource open failed:', e);
       return;
     }
-    reloadSource.addEventListener('reload', function () {
-      if (Date.now() < selfWriteIgnoreUntil) return;
+    reloadSource.addEventListener('reload', function (event) {
+      if (Date.now() < selfWriteIgnoreUntil) {
+        console.log('[notes] reload suppressed: self-write echo');
+        return;
+      }
+      var reason = 'sse';
+      if (event && event.data) {
+        try {
+          var data = JSON.parse(event.data);
+          if (data && data.mtime) reason = 'sse mtime ' + data.mtime;
+        } catch (e) { /* noop */ }
+      }
       // Don't kill an in-progress draft or active text edit. Editors that
       // touch the file (format-on-save, etc.) fire mtime changes; reloading
-      // mid-typing wipes the user's draft. Defer in those cases.
-      if (document.querySelector('.notes-card.draft')) {
-        console.log('[notes] reload deferred: draft card open');
+      // mid-typing wipes the user's draft. Keep retrying until the user is
+      // no longer editing and the page has been quiet for a short interval.
+      var blocker = getReloadBlocker();
+      if (blocker) {
+        schedulePendingReload(reason, blocker);
         return;
       }
-      var active = document.activeElement;
-      if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
-        console.log('[notes] reload deferred: text input focused');
-        return;
-      }
-      window.location.reload();
+      pendingReloadReason = reason;
+      attemptPendingReload();
     });
     reloadSource.addEventListener('error', function () {
       // EventSource has built-in exponential reconnect with the `retry`
@@ -649,6 +740,7 @@
       '</div>';
     draft.style.top = (anchorEl.getBoundingClientRect().top + window.scrollY - getRailDocY()) + 'px';
     rail.appendChild(draft);
+    markDraftActivity();
     requestAnimationFrame(resolveCollisions);
 
     var ta = draft.querySelector('textarea');
@@ -656,9 +748,11 @@
     var cancelBtn = draft.querySelector('.cancel');
     ta.focus();
     ta.addEventListener('input', function () {
+      markDraftActivity();
       saveBtn.disabled = !ta.value.trim() || !serverOnline;
     });
     ta.addEventListener('keydown', function (e) {
+      markDraftActivity();
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
         if (!saveBtn.disabled) saveBtn.click();
@@ -822,6 +916,7 @@
     loadNotes();
     annotateAnchorables();
     setupClickListeners();
+    bindReloadSafetyListeners();
     renderRail();
 
     document.getElementById('notes-connect-btn').addEventListener('click', onStatusClick);
